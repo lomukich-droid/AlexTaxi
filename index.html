@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>БеженарьТаксі</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚕</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { background: #0c0c11; color: #e0e0e0; font-family: 'DM Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+    input::placeholder { color: #3a3a3a; }
+    @keyframes twinkle  { from { opacity: .12 } to { opacity: .65 } }
+    @keyframes fadeUp   { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: translateY(0) } }
+    @keyframes glow     { 0%,100% { box-shadow: 0 0 0 0 rgba(245,166,35,.45) } 50% { box-shadow: 0 0 0 10px rgba(245,166,35,0) } }
+    @keyframes dot      { 0%,100% { opacity: .3 } 50% { opacity: 1 } }
+    @keyframes spin     { to { transform: rotate(360deg) } }
+    ::-webkit-scrollbar { width: 4px }
+    ::-webkit-scrollbar-track { background: transparent }
+    ::-webkit-scrollbar-thumb { background: rgba(245,166,35,.25); border-radius: 2px }
+    #root { min-height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef, useCallback, useMemo, memo } = React;
+
+    // ── Constants ──────────────────────────────────────────────────────────
+    const BOT_TOKEN = "8982695521:AAFtQFtEjdP6z4gBD5n-STONqO9ymUiv5x8";
+    const CHAT_ID   = "-1003812128324";
+    const API       = `https://api.telegram.org/bot${BOT_TOKEN}`;
+
+    const STATUSES = {
+      pending:   { label: "Очікування водія",           icon: "⏳", color: "#F5A623", step: 0 },
+      accepted:  { label: "Водій прийняв замовлення",    icon: "✅", color: "#4CAF50", step: 1 },
+      en_route:  { label: "Водій їде до вас",            icon: "🚗", color: "#2196F3", step: 2 },
+      arrived:   { label: "Водій на місці",              icon: "📍", color: "#A855F7", step: 3 },
+      completed: { label: "Поїздку завершено",           icon: "🏁", color: "#4CAF50", step: 4 },
+      cancelled: { label: "Замовлення скасовано",        icon: "❌", color: "#f44336", step: -1 },
+    };
+
+    const STEPS = [
+      { key: "pending",   icon: "📋", label: "Замовлення" },
+      { key: "accepted",  icon: "✅", label: "Прийнято"   },
+      { key: "en_route",  icon: "🚗", label: "Їде"        },
+      { key: "arrived",   icon: "📍", label: "Прибув"     },
+      { key: "completed", icon: "🏁", label: "Готово"     },
+    ];
+
+    const TERMINAL = new Set(["completed", "cancelled"]);
+
+    function genOrderId() {
+      return Date.now().toString(36).slice(-4).toUpperCase() +
+             Math.random().toString(36).slice(2, 4).toUpperCase();
+    }
+
+    // ── Visitor info ───────────────────────────────────────────────────────
+    function parseUA(ua) {
+      let browser = "Невідомий", os = "Невідома ОС";
+      if (/Edg\//.test(ua))            browser = "Edge";
+      else if (/OPR\/|Opera/.test(ua)) browser = "Opera";
+      else if (/Chrome\//.test(ua))    browser = "Chrome";
+      else if (/Firefox\//.test(ua))   browser = "Firefox";
+      else if (/Safari\//.test(ua))    browser = "Safari";
+      if (/iPhone|iPad/.test(ua))      os = "iOS";
+      else if (/Android/.test(ua))     os = "Android";
+      else if (/Windows/.test(ua))     os = "Windows";
+      else if (/Mac OS/.test(ua))      os = "macOS";
+      else if (/Linux/.test(ua))       os = "Linux";
+      return { browser, os };
+    }
+
+    async function sendVisitorInfo() {
+      const { browser, os } = parseUA(navigator.userAgent);
+      const now  = new Date().toLocaleString("uk-UA", { day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit" });
+      const tz   = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const lang = navigator.language || "—";
+      const scr  = `${screen.width}×${screen.height}`;
+      const mob  = /Mobi|Android/i.test(navigator.userAgent) ? "📱 Мобільний" : "🖥️ ПК";
+      let ip = "—", city = "—", region = "—", country = "—", isp = "—";
+      try {
+        const r = await fetch("https://ipapi.co/json/", { cache: "no-store" });
+        if (r.ok) {
+          const d = await r.json();
+          ip = d.ip || "—"; city = d.city || "—"; region = d.region || "—";
+          country = d.country_name || "—"; isp = d.org || "—";
+        }
+      } catch (_) {}
+      const text =
+        `👁️ *НОВИЙ ВІДВІДУВАЧ*\n` +
+        `━━━━━━━━━━━━━━━━━━━\n` +
+        `🕐 *Час входу:* ${now}\n` +
+        `🌐 *IP-адреса:* \`${ip}\`\n` +
+        `📍 *Місто:* ${city}, ${region}\n` +
+        `🌍 *Країна:* ${country}\n` +
+        `🏢 *Провайдер:* ${isp}\n` +
+        `━━━━━━━━━━━━━━━━━━━\n` +
+        `${mob} *Пристрій*\n` +
+        `🖊️ *Браузер:* ${browser}\n` +
+        `💻 *ОС:* ${os}\n` +
+        `📐 *Екран:* ${scr}\n` +
+        `🗺️ *Часовий пояс:* ${tz}\n` +
+        `🔤 *Мова:* ${lang}`;
+      await fetch(`${API}/sendMessage`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: CHAT_ID, text, parse_mode: "Markdown" }),
+      }).catch(() => {});
+    }
+
+    // ── Stars ──────────────────────────────────────────────────────────────
+    const STARS = Array.from({ length: 55 }, (_, i) => ({
+      id: i, x: Math.random()*100, y: Math.random()*100,
+      size: Math.random()*1.8+0.4, del: Math.random()*5, dur: Math.random()*3+2,
+    }));
+
+    const StarField = memo(() => (
+      <div style={{ position:"fixed", inset:0, pointerEvents:"none", zIndex:0 }}>
+        {STARS.map(s => (
+          <div key={s.id} style={{
+            position:"absolute", left:`${s.x}%`, top:`${s.y}%`,
+            width:s.size, height:s.size, borderRadius:"50%",
+            background:"#fff", opacity:0.3,
+            animation:`twinkle ${s.dur}s ${s.del}s infinite alternate`,
+          }} />
+        ))}
+      </div>
+    ));
+
+    // ── Field ──────────────────────────────────────────────────────────────
+    const Field = memo(({ fieldName, icon, label, placeholder, type="text", value, error, onChange }) => {
+      const [focused, setFocused] = useState(false);
+      return (
+        <div style={{ marginBottom:16 }}>
+          <label style={{ display:"block", fontSize:11, color:"#888", letterSpacing:1.5, textTransform:"uppercase", marginBottom:8, fontWeight:600 }}>
+            {icon} {label}
+          </label>
+          <input
+            type={type} value={value} placeholder={placeholder}
+            onChange={e => onChange(fieldName, e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={{
+              width:"100%", padding:"14px 16px",
+              background: error ? "rgba(244,67,54,.08)" : focused ? "rgba(245,166,35,.05)" : "rgba(255,255,255,.05)",
+              border: `1.5px solid ${error ? "#f44336" : focused ? "#F5A623" : "rgba(255,255,255,.1)"}`,
+              borderRadius:12, color:"#fff", fontSize:15, outline:"none",
+              fontFamily:"DM Sans,sans-serif", boxSizing:"border-box",
+              transition:"border-color .18s, background .18s",
+            }}
+          />
+          {error && <div style={{ fontSize:12, color:"#f44336", marginTop:5 }}>{error}</div>}
+        </div>
+      );
+    });
+
+    // ── Order Form ─────────────────────────────────────────────────────────
+    const OrderForm = memo(({ onSubmit, loading }) => {
+      const [form,   setForm]   = useState({ name:"", phone:"", from:"", to:"" });
+      const [errors, setErrors] = useState({});
+
+      const handleChange = useCallback((name, val) => {
+        setForm(f => ({ ...f, [name]: val }));
+        setErrors(e => ({ ...e, [name]: "" }));
+      }, []);
+
+      const handleSubmit = () => {
+        const e = {};
+        if (!form.name.trim())  e.name  = "Введіть ім'я";
+        if (!form.phone.trim()) e.phone = "Введіть телефон";
+        if (!form.from.trim())  e.from  = "Введіть адресу подачі";
+        if (!form.to.trim())    e.to    = "Введіть адресу призначення";
+        if (Object.keys(e).length) { setErrors(e); return; }
+        onSubmit(form);
+      };
+
+      return (
+        <div style={{ animation:"fadeUp .45s ease" }}>
+          <div style={{ textAlign:"center", marginBottom:24 }}>
+            <div style={{ fontSize:13, color:"#555" }}>Заповніть дані для поїздки</div>
+          </div>
+          <Field fieldName="name"  icon="👤" label="Ваше ім'я"  placeholder="Іван Іванов"        value={form.name}  error={errors.name}  onChange={handleChange} />
+          <Field fieldName="phone" icon="📞" label="Телефон"    placeholder="+380 99 123-45-67"   value={form.phone} error={errors.phone} onChange={handleChange} type="tel" />
+          <div style={{ margin:"18px 0 16px", height:1, background:"linear-gradient(to right,transparent,rgba(245,166,35,.3),transparent)" }} />
+          <Field fieldName="from"  icon="🟢" label="Звідки"     placeholder="Вулиця, будинок"     value={form.from}  error={errors.from}  onChange={handleChange} />
+          <Field fieldName="to"    icon="🔴" label="Куди"       placeholder="Вулиця, будинок"     value={form.to}    error={errors.to}    onChange={handleChange} />
+
+          <button
+            onClick={handleSubmit} disabled={loading}
+            style={{
+              width:"100%", padding:"16px", marginTop:8,
+              background: loading ? "rgba(245,166,35,.25)" : "linear-gradient(135deg,#F5A623,#e08800)",
+              border:"none", borderRadius:14,
+              color: loading ? "#777" : "#1a1008",
+              fontSize:16, fontWeight:700, cursor: loading ? "not-allowed" : "pointer",
+              fontFamily:"Syne,sans-serif", letterSpacing:.3,
+              boxShadow: loading ? "none" : "0 6px 24px rgba(245,166,35,.38)",
+              transition:"all .25s ease",
+            }}
+            onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = "translateY(-2px)"; }}
+            onMouseLeave={e => { e.currentTarget.style.transform = "translateY(0)"; }}
+          >
+            {loading ? "⏳ Надсилання замовлення…" : "🚕 Викликати таксі"}
+          </button>
+        </div>
+      );
+    });
+
+    // ── Price Badge ────────────────────────────────────────────────────────
+    const PriceBadge = memo(({ price }) => {
+      const [visible, setVisible] = useState(false);
+      useEffect(() => { if (price) setTimeout(() => setVisible(true), 60); }, [price]);
+
+      if (!price) return (
+        <div style={{
+          display:"flex", alignItems:"center", gap:10, padding:"14px 18px",
+          background:"rgba(255,255,255,.03)", border:"1px dashed rgba(255,255,255,.1)",
+          borderRadius:14, marginBottom:20,
+        }}>
+          <div style={{ width:8, height:8, borderRadius:"50%", background:"#F5A623", animation:"dot 1.4s infinite" }} />
+          <div style={{ fontSize:13, color:"#555" }}>Водій встановлює ціну…</div>
+          <div style={{ marginLeft:"auto", fontSize:11, color:"#333" }}>відповідь у Telegram</div>
+        </div>
+      );
+
+      return (
+        <div style={{
+          display:"flex", alignItems:"center", gap:14, padding:"16px 20px",
+          background:"linear-gradient(135deg,rgba(245,166,35,.13),rgba(245,166,35,.06))",
+          border:"1px solid rgba(245,166,35,.38)", borderRadius:14, marginBottom:20,
+          opacity: visible ? 1 : 0, transform: visible ? "translateY(0)" : "translateY(8px)",
+          transition:"opacity .4s ease, transform .4s ease",
+        }}>
+          <div style={{ fontSize:30 }}>💰</div>
+          <div>
+            <div style={{ fontSize:10, color:"#888", textTransform:"uppercase", letterSpacing:1.3, marginBottom:3 }}>Вартість поїздки</div>
+            <div style={{ fontSize:28, fontWeight:800, color:"#F5A623", fontFamily:"Syne,sans-serif", lineHeight:1 }}>{price}</div>
+          </div>
+          <div style={{
+            marginLeft:"auto", fontSize:11, color:"#4CAF50", fontWeight:600,
+            background:"rgba(76,175,80,.1)", border:"1px solid rgba(76,175,80,.25)",
+            borderRadius:100, padding:"4px 10px",
+          }}>✓ Встановлено</div>
+        </div>
+      );
+    });
+
+    // ── Status Tracker ─────────────────────────────────────────────────────
+    const StatusTracker = memo(({ status, order, lastUpdate, price }) => {
+      const st          = STATUSES[status] || STATUSES.pending;
+      const currentStep = st.step;
+
+      const fields = useMemo(() => [
+        { icon:"👤", label:"Ім'я",    value: order.name  },
+        { icon:"📞", label:"Телефон", value: order.phone },
+        { icon:"🟢", label:"Звідки",  value: order.from  },
+        { icon:"🔴", label:"Куди",    value: order.to    },
+      ], [order]);
+
+      return (
+        <div style={{ animation:"fadeUp .45s ease" }}>
+          <PriceBadge price={price} />
+
+          <div style={{
+            background:"rgba(255,255,255,.04)", border:"1px solid rgba(245,166,35,.22)",
+            borderRadius:20, padding:"22px 20px", marginBottom:20,
+          }}>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:16, flexWrap:"wrap", gap:8 }}>
+              <div>
+                <div style={{ fontSize:10, color:"#666", letterSpacing:2, textTransform:"uppercase", marginBottom:3 }}>Замовлення</div>
+                <div style={{ fontSize:22, fontWeight:700, color:"#F5A623", fontFamily:"Syne,sans-serif" }}>#{order.id}</div>
+              </div>
+              <div style={{
+                background:`${st.color}18`, border:`1px solid ${st.color}44`,
+                borderRadius:100, padding:"7px 14px", fontSize:13,
+                color:st.color, fontWeight:600, whiteSpace:"nowrap",
+                boxShadow:`0 0 14px ${st.color}1a`, transition:"all .4s ease",
+              }}>
+                {st.icon} {st.label}
+              </div>
+            </div>
+
+            <div style={{ display:"grid", gap:11 }}>
+              {fields.map(f => (
+                <div key={f.label} style={{ display:"flex", gap:11, alignItems:"flex-start" }}>
+                  <span style={{ fontSize:15, flexShrink:0 }}>{f.icon}</span>
+                  <div>
+                    <div style={{ fontSize:10, color:"#555", marginBottom:1 }}>{f.label}</div>
+                    <div style={{ fontSize:14, color:"#e0e0e0", fontWeight:500 }}>{f.value}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {lastUpdate && (
+              <div style={{ marginTop:14, paddingTop:12, borderTop:"1px solid rgba(255,255,255,.06)", fontSize:11, color:"#444", textAlign:"right" }}>
+                Оновлено о {lastUpdate.toLocaleTimeString("uk-UA", { hour:"2-digit", minute:"2-digit", second:"2-digit" })}
+              </div>
+            )}
+          </div>
+
+          {status !== "cancelled" && (
+            <div style={{
+              display:"flex", alignItems:"center", padding:"18px 10px",
+              background:"rgba(255,255,255,.025)", borderRadius:16,
+              border:"1px solid rgba(255,255,255,.05)",
+            }}>
+              {STEPS.map((step, i) => {
+                const done = i < currentStep, active = i === currentStep;
+                return (
+                  <div key={step.key} style={{ display:"flex", alignItems:"center", flex: i < STEPS.length-1 ? 1 : "none" }}>
+                    <div style={{ display:"flex", flexDirection:"column", alignItems:"center", gap:5 }}>
+                      <div style={{
+                        width:34, height:34, borderRadius:"50%",
+                        display:"flex", alignItems:"center", justifyContent:"center", fontSize:14,
+                        background: active ? "#F5A623" : done ? "rgba(245,166,35,.22)" : "rgba(255,255,255,.04)",
+                        border:`2px solid ${active ? "#F5A623" : done ? "rgba(245,166,35,.4)" : "rgba(255,255,255,.07)"}`,
+                        boxShadow: active ? "0 0 18px rgba(245,166,35,.5)" : "none",
+                        transition:"all .4s ease",
+                      }}>{step.icon}</div>
+                      <div style={{ fontSize:9, whiteSpace:"nowrap", color: active ? "#F5A623" : done ? "#666" : "#333", fontWeight: active ? 700 : 400 }}>
+                        {step.label}
+                      </div>
+                    </div>
+                    {i < STEPS.length-1 && (
+                      <div style={{
+                        flex:1, height:2, margin:"0 3px", marginBottom:20,
+                        background: done ? "rgba(245,166,35,.4)" : "rgba(255,255,255,.05)",
+                        transition:"background .4s ease",
+                      }} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {status === "completed" && (
+            <div style={{ marginTop:16, padding:18, borderRadius:14, background:"rgba(76,175,80,.07)", border:"1px solid rgba(76,175,80,.28)", textAlign:"center", color:"#4CAF50", fontWeight:600, fontSize:14 }}>
+              🎉 Дякуємо, що скористались БеженарьТаксі!
+            </div>
+          )}
+          {status === "cancelled" && (
+            <div style={{ marginTop:16, padding:18, borderRadius:14, background:"rgba(244,67,54,.07)", border:"1px solid rgba(244,67,54,.28)", textAlign:"center", color:"#ef5350", fontWeight:600, fontSize:14 }}>
+              ❌ Замовлення скасовано водієм
+            </div>
+          )}
+        </div>
+      );
+    });
+
+    // ── Main App ───────────────────────────────────────────────────────────
+    function TaxiApp() {
+      const [screen,     setScreen]     = useState("form");
+      const [order,      setOrder]      = useState(null);
+      const [status,     setStatus]     = useState("pending");
+      const [price,      setPrice]      = useState("");
+      const [loading,    setLoading]    = useState(false);
+      const [appError,   setAppError]   = useState("");
+      const [lastUpdate, setLastUpdate] = useState(null);
+
+      const offsetRef  = useRef(0);
+      const orderIdRef = useRef(null);
+      const msgIdRef   = useRef(null);
+      const abortRef   = useRef(null);
+      const activeRef  = useRef(false);
+
+      // Send visitor info once on mount
+      useEffect(() => { sendVisitorInfo(); }, []);
+
+      // Long-poll loop
+      const longPoll = useCallback(async () => {
+        if (!activeRef.current) return;
+        abortRef.current = new AbortController();
+        try {
+          const res  = await fetch(
+            `${API}/getUpdates?offset=${offsetRef.current}&timeout=25&allowed_updates=%5B%22callback_query%22%2C%22message%22%5D`,
+            { signal: abortRef.current.signal }
+          );
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+
+          if (data.ok) {
+            for (const upd of data.result) {
+              offsetRef.current = upd.update_id + 1;
+
+              // Status button
+              if (upd.callback_query) {
+                const cq = upd.callback_query;
+                const [oid, newStatus] = (cq.data || "").split(":");
+                if (oid === orderIdRef.current && STATUSES[newStatus]) {
+                  setStatus(newStatus);
+                  setLastUpdate(new Date());
+                  if (TERMINAL.has(newStatus)) activeRef.current = false;
+                  fetch(`${API}/answerCallbackQuery`, {
+                    method:"POST", headers:{"Content-Type":"application/json"},
+                    body: JSON.stringify({ callback_query_id: cq.id }),
+                  }).catch(() => {});
+                }
+              }
+
+              // Price reply
+              if (upd.message?.reply_to_message?.message_id === msgIdRef.current) {
+                const txt = (upd.message.text || "").trim();
+                if (/\d/.test(txt)) {
+                  setPrice(txt);
+                  setLastUpdate(new Date());
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (err.name === "AbortError") return;
+          await new Promise(r => setTimeout(r, 4000));
+        }
+        if (activeRef.current) longPoll();
+      }, []);
+
+      useEffect(() => {
+        if (screen !== "tracking") return;
+        activeRef.current = true;
+        longPoll();
+        const onVisible = () => {
+          if (document.hidden) { abortRef.current?.abort(); }
+          else if (activeRef.current) longPoll();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+          activeRef.current = false;
+          abortRef.current?.abort();
+          document.removeEventListener("visibilitychange", onVisible);
+        };
+      }, [screen, longPoll]);
+
+      // Send order
+      const sendOrder = useCallback(async (form) => {
+        setLoading(true);
+        setAppError("");
+        const orderId = genOrderId();
+        orderIdRef.current = orderId;
+        const now = new Date().toLocaleString("uk-UA", { day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit" });
+
+        const text =
+          `🚕 *НОВЕ ЗАМОВЛЕННЯ #${orderId}*\n` +
+          `━━━━━━━━━━━━━━━━━━━\n` +
+          `👤 *Клієнт:* ${form.name}\n` +
+          `📞 *Телефон:* ${form.phone}\n\n` +
+          `🟢 *Звідки:* ${form.from}\n` +
+          `🔴 *Куди:* ${form.to}\n\n` +
+          `🕐 *Час:* ${now}\n` +
+          `━━━━━━━━━━━━━━━━━━━\n` +
+          `💬 _Щоб встановити ціну — відповідь на це повідомлення_`;
+
+        const keyboard = {
+          inline_keyboard: [
+            [
+              { text:"✅ Прийняти",   callback_data:`${orderId}:accepted`  },
+              { text:"🚗 Їду до вас", callback_data:`${orderId}:en_route`  },
+            ],
+            [
+              { text:"📍 На місці",   callback_data:`${orderId}:arrived`   },
+              { text:"🏁 Завершити",  callback_data:`${orderId}:completed` },
+            ],
+            [{ text:"❌ Скасувати",   callback_data:`${orderId}:cancelled` }],
+          ],
+        };
+
+        try {
+          const res  = await fetch(`${API}/sendMessage`, {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body: JSON.stringify({ chat_id:CHAT_ID, text, parse_mode:"Markdown", reply_markup:keyboard }),
+          });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.description || "Помилка");
+          msgIdRef.current = data.result.message_id;
+          setOrder({ ...form, id: orderId });
+          setStatus("pending"); setPrice(""); setLastUpdate(null);
+          setScreen("tracking");
+        } catch (e) {
+          setAppError("Не вдалося надіслати замовлення. Перевірте з'єднання.");
+          orderIdRef.current = null;
+        } finally {
+          setLoading(false);
+        }
+      }, []);
+
+      const resetApp = useCallback(() => {
+        activeRef.current = false; abortRef.current?.abort();
+        orderIdRef.current = null; msgIdRef.current = null; offsetRef.current = 0;
+        setScreen("form"); setOrder(null); setStatus("pending");
+        setPrice(""); setAppError(""); setLastUpdate(null);
+      }, []);
+
+      const isTracking = screen === "tracking";
+
+      return (
+        <div style={{ minHeight:"100vh", background:"#0c0c11", position:"relative", overflow:"hidden" }}>
+          <StarField />
+          <div style={{
+            position:"fixed", top:-250, left:"50%", transform:"translateX(-50%)",
+            width:700, height:700, borderRadius:"50%", pointerEvents:"none", zIndex:0,
+            background:"radial-gradient(circle,rgba(245,166,35,.055) 0%,transparent 68%)",
+          }} />
+
+          <div style={{
+            position:"relative", zIndex:1, minHeight:"100vh",
+            display:"flex", flexDirection:"column", alignItems:"center",
+            padding:"22px 16px 48px",
+          }}>
+
+            {/* Header */}
+            <div style={{ width:"100%", maxWidth:480, marginBottom:28, animation:"fadeUp .38s ease" }}>
+              <div style={{ display:"flex", alignItems:"center", gap:13 }}>
+                <div style={{
+                  width:50, height:50, flexShrink:0,
+                  background:"linear-gradient(135deg,#F5A623,#e08800)",
+                  borderRadius:15, display:"flex", alignItems:"center",
+                  justifyContent:"center", fontSize:26,
+                  boxShadow:"0 4px 22px rgba(245,166,35,.32)",
+                  animation: isTracking && status==="pending" ? "glow 2.2s infinite" : "none",
+                }}>🚕</div>
+                <div style={{ flex:1 }}>
+                  <div style={{
+                    fontSize:20, fontWeight:800, lineHeight:1.1,
+                    fontFamily:"Syne,sans-serif", letterSpacing:-.4,
+                    background:"linear-gradient(90deg,#F5A623,#ffcf70)",
+                    WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent",
+                  }}>БеженарьТаксі</div>
+                  <div style={{ fontSize:11, color:"#555", marginTop:2 }}>Швидко та надійно</div>
+                </div>
+                {isTracking && (
+                  <div style={{
+                    display:"flex", alignItems:"center", gap:6,
+                    background:"rgba(245,166,35,.09)", border:"1px solid rgba(245,166,35,.2)",
+                    borderRadius:100, padding:"6px 12px", fontSize:11, color:"#F5A623", fontWeight:600,
+                  }}>
+                    <div style={{ width:6, height:6, borderRadius:"50%", background:"#F5A623", animation: TERMINAL.has(status) ? "none" : "dot 1.4s infinite" }} />
+                    {TERMINAL.has(status) ? "Завершено" : "Відстеження"}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Card */}
+            <div style={{
+              width:"100%", maxWidth:480,
+              background:"rgba(255,255,255,.028)", border:"1px solid rgba(255,255,255,.07)",
+              borderRadius:24, padding:"26px 22px",
+              backdropFilter:"blur(18px)", boxShadow:"0 24px 64px rgba(0,0,0,.45)",
+              animation:"fadeUp .45s ease",
+            }}>
+              {screen === "form" ? (
+                <>
+                  <OrderForm onSubmit={sendOrder} loading={loading} />
+                  {appError && (
+                    <div style={{ marginTop:14, padding:"12px 16px", background:"rgba(244,67,54,.09)", border:"1px solid rgba(244,67,54,.28)", borderRadius:10, color:"#ef5350", fontSize:13, textAlign:"center" }}>
+                      ⚠️ {appError}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <StatusTracker status={status} order={order} lastUpdate={lastUpdate} price={price} />
+                  {TERMINAL.has(status) && (
+                    <button onClick={resetApp} style={{
+                      width:"100%", marginTop:18, padding:"14px",
+                      background:"rgba(245,166,35,.09)", border:"1px solid rgba(245,166,35,.28)",
+                      borderRadius:12, color:"#F5A623", fontSize:15, fontWeight:600,
+                      cursor:"pointer", fontFamily:"Syne,sans-serif", transition:"background .2s",
+                    }}
+                      onMouseEnter={e => { e.currentTarget.style.background="rgba(245,166,35,.18)"; }}
+                      onMouseLeave={e => { e.currentTarget.style.background="rgba(245,166,35,.09)"; }}
+                    >+ Нове замовлення</button>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div style={{ marginTop:28, fontSize:12, color:"#2a2a2a", textAlign:"center" }}>
+              Водій отримає сповіщення у Telegram
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<TaxiApp />);
+  </script>
+</body>
+</html>
